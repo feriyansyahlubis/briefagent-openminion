@@ -23,8 +23,41 @@ second provider. Each block: what we used, what happened, verdict.
 | B-13 | Cross-day memory via tool + files | ✅ Works |
 | B-14 | `config_path=` project-owned config | ⚠️ Works, but runtime state lands in the config dir (see F-5) |
 | B-15 | Cortensor Portal / Gemma4 | ❌ Not tested — no access; explicitly optional per docs, no penalty |
+| B-16 | Provider HTTP transport behind an egress proxy | ❌ **Breaks** in this VM's environment (see F-7 — real SDK bug, fix PR in progress) |
 
 ## Findings (bugs / rough edges)
+
+### F-7. [BUG] `ProviderHTTPClient` crashes when `NO_PROXY` contains bracketed IPv6 entries
+**Severity: high — breaks EVERY provider call in affected environments.**
+`ProviderHTTPClient._get_client()` builds `httpx.Client(follow_redirects=True, trust_env=True)`.
+With `trust_env=True`, httpx parses `NO_PROXY`/`no_proxy` into URL patterns — and a
+bracketed IPv6 entry such as `[::1]` or `[fd8b:4f84:7d32:99::1]` makes httpx raise
+`httpx.InvalidURL: Invalid port: ':1]'` **at client construction, before any
+request is sent**. The SDK surfaces it as
+`ProviderError (PROVIDER_ERROR): ... InvalidURL: Invalid port: ':1]'`, which
+looks like a provider outage but is purely local env parsing.
+**Repro (minimal, no SDK involved):**
+```python
+import httpx
+httpx.Client(follow_redirects=True, trust_env=True)
+# raises InvalidURL: Invalid port: ':1]' when NO_PROXY contains "[::1]"
+```
+This VM's image sets `NO_PROXY=localhost,127.0.0.1,::1,[::1],198.19.0.1,...` so the
+bug fires on every provider (Ollama localhost included). **Workaround:**
+strip bracketed entries, e.g.
+`NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1` — verified working.
+**Fix direction:** sanitize `no_proxy` entries (drop bracketed IPv6 literals, which
+httpx cannot parse as patterns) or construct the client with `trust_env=False`
+plus explicitly resolved proxies. A fix PR to `openminion` is being prepared
+(see "Bug-fix PR status" below).
+
+### F-8. One user turn costs several internal LLM calls (freshness classifier + closure judge)
+The stub-server trace shows a single brief turn issuing 4+ completions: the
+main turn, a tools turn, internal "freshness-routing classifier" turns, and a
+closure-judgement turn. On metered providers that is ~4x the expected calls
+for one brief. Not a crash, but a cost/latency surprise worth documenting
+(and a reason the demo uses a local model). Observed via `stats.llm_calls`
+in the real run — see demo/RUN_LOG.md.
 
 ### F-1. CoinGecko free tier needs client-side pacing (tool-side, not SDK)
 CoinGecko's free tier rate-limits aggressively. Our `fetch_prices` paces
@@ -78,8 +111,15 @@ doesn't look "dirty" after one run and state never risks being committed.
   Listed for completeness; not claimed as our findings.
 
 ## Bug-fix PR status
-No SDK bug in the list above was a clear, minimal, reproducible code defect
-in `openminion==0.1.25` itself (F-1/F-3 are provider limits; F-4/F-5 are
+**F-7 is a real, minimal, reproducible SDK bug** (httpx `trust_env=True` +
+bracketed-IPv6 `NO_PROXY` → `InvalidURL` before any request). Fix PR to
+`github.com/OpenMinion/openminion` in preparation: sanitize the `no_proxy`
+entries (or build the client with `trust_env=False` + explicit proxies) in
+`ProviderHTTPClient._get_client()`. Status/URL: _to be filled in once the PR
+is opened (needs the `gh` auth already present on this machine; no new
+account)._
+No other finding above is a clear, minimal, reproducible code defect in
+`openminion==0.1.25` itself (F-1/F-3 are provider limits; F-4/F-5/F-8 are
 design feedback, not crashes). No fix PR was filed — filing a PR for a
 non-bug would be noise. If the jury wants the F-5 separation, the fix is a
 one-line default: resolve runtime state under a `state_root` distinct from

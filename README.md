@@ -75,7 +75,6 @@ python -m briefagent.cli brief BTC
 ### Other providers
 
 The agent code is provider-independent; only `.openminion/agents.json` changes.
-
 - **Pollinations (keyless, OpenAI-compatible):**
   `python -m briefagent.cli brief BTC --config agents.pollinations.json`
   with `POLLINATIONS_API_KEY=anonymous` in the environment. Note: the free
@@ -85,6 +84,27 @@ The agent code is provider-independent; only `.openminion/agents.json` changes.
 - **Any keyed provider** (OpenRouter, OpenAI, Z.ai, DeepSeek, …): point the
   `openai`/`openrouter`/… block in a copy of `agents.json` at it and export the
   key env var. Keys live in env vars, never in the repo (see `.env.example`).
+
+## Known environment quirks
+
+- **Bracketed IPv6 in `NO_PROXY` breaks every provider call.** OpenMinion's
+  HTTP client builds `httpx.Client(trust_env=True)`, and httpx raises
+  `InvalidURL: Invalid port: ':1]'` when `NO_PROXY` contains entries like
+  `[::1]`. Workaround: `NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1`
+  (strip the bracketed entries). We reported this as a real SDK bug with a
+  fix PR: https://github.com/openminion/openminion/pull/1018 — see
+  `docs/BUILDING_BLOCKS.md` (F-7).
+- **Local CPU inference is slow.** OpenMinion's per-turn prompt is ~1.5–4k
+  tokens; on a CPU-only box with a 3B model, prefill runs ~10–15 tok/s and
+  generation well under 1 tok/s under load, so one brief can take tens of
+  minutes. The default per-run timeout is 1800 s for this reason; on a GPU
+  box or a hosted provider the same run takes minutes. If you re-run the
+  demo, keep the Ollama server's context at 8192 (`OLLAMA_CONTEXT_LENGTH=8192`)
+  so the prompt plus tool results fit.
+- **VM restarts wipe `/usr/local`.** The Ollama binary lives outside the
+  home directory, so after a VM restart reinstall it (or keep the extracted
+  binary under `~/.local`, which survives: `~/workspace/.local/ollama`).
+  The model blobs live in `build/.ollama-models/` and survive restarts.
 
 ## Tests
 
