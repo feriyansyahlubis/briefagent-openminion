@@ -1,0 +1,1 @@
+{"agents":{"briefagent":{"name":"briefagent","provider":"ollama"}},"default_agent":"briefagent","providers":{"ollama":{"base_url":"http://127.0.0.1:11434","model":"qwen2.5:3b","temperature":0.2,"timeout_seconds":300}}}

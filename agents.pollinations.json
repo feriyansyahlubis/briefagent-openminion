@@ -1,0 +1,1 @@
+{"agents":{"briefagent":{"name":"briefagent","provider":"openai"}},"default_agent":"briefagent","providers":{"openai":{"api_key_env":"POLLINATIONS_API_KEY","base_url":"https://text.pollinations.ai/openai","model":"openai-fast","temperature":0.2,"timeout_seconds":120}}}
