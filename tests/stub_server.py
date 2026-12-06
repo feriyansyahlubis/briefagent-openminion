@@ -7,6 +7,17 @@ Plays the OpenMinion protocol faithfully:
 - tools turn (fetch_prices offered): request the tool via the text-form
   tool-call contract the SDK itself advertises in the system prompt.
 - turn carrying a tool result: return the final Brief JSON as content.
+- closure-judge turn (last user message starts with "CURRENT TASK"):
+  answer with the ClosureJudgment as plain JSON content. A tool-call
+  answer was tried and the runtime still reported "closure judgment
+  unavailable"; plain JSON content gets the run one step further.
+
+KNOWN LIMIT (see BUILDING_BLOCKS.md F-11): on openminion==0.1.25 the stub
+run stops at finalization — the freshness verifier requires dated evidence
+inside the action result's outputs, which a scripted stub cannot produce.
+The stub therefore proves tool execution + structured-output *parsing*,
+not a complete turn. Complete end-to-end evidence is the real-model run
+(demo/RUN_LOG.md, Ollama).
 """
 
 from __future__ import annotations
@@ -75,6 +86,28 @@ def _is_freshness(payload: dict) -> bool:
     return False
 
 
+def _is_closure_judge(payload: dict) -> bool:
+    # The closure-judge turn carries the CURRENT TASK JSON as its last user
+    # message and offers only submit_output. It expects a ClosureJudgment
+    # (satisfied / reason / next_action / final_answer). A plain-text reply
+    # here is NOT tolerated: the runtime marks the whole turn "unverified"
+    # and stops ("closure judgment unavailable"). See BUILDING_BLOCKS.md
+    # F-11. A real model emits the tool call; the stub must do the same.
+    users = [m for m in payload.get("messages", []) if m.get("role") == "user"]
+    if not users:
+        return False
+    last = users[-1].get("content")
+    return isinstance(last, str) and last.startswith("CURRENT TASK")
+
+
+CLOSURE = {
+    "satisfied": True,
+    "reason": "stub: structured brief delivered from live tool results",
+    "next_action": "close",
+    "final_answer": json.dumps(BRIEF),
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -97,12 +130,26 @@ class Handler(BaseHTTPRequestHandler):
             for m in payload.get("messages", []):
                 if m.get("role") == "tool":
                     fh.write(f"[tool result] {str(m.get('content'))[:500]}\n")
+            # Last user message: identifies internal turns (freshness
+            # classifier, closure judge, reflect, ...) the stub must answer.
+            users = [m for m in payload.get("messages", []) if m.get("role") == "user"]
+            if users:
+                fh.write(f"[last user] {str(users[-1].get('content'))[:400]!r}\n")
         if _has_tool_result(payload):
             # Tool ran — deliver the final answer as plain content JSON.
-            # (A submit_output tool call is rejected here: the turn only
-            # offers the fetch tools, and the runtime validates the content
-            # against the Brief schema on the following submit turn.)
+            # NOTE (F-11): a submit_output tool call was also tried here
+            # (text tool-call contract); the run still stops later at the
+            # freshness verifier, so plain content JSON is kept — the stub
+            # is a pipeline probe, not a full provider emulation.
             msg = {"role": "assistant", "content": json.dumps(BRIEF)}
+            finish = "stop"
+        elif _is_closure_judge(payload):
+            # Closure-judge turn: answer with the ClosureJudgment as plain
+            # JSON content. (A submit_output tool call was tried first and
+            # the runtime still reported "closure judgment unavailable", so
+            # the judge's structured-call path parses content, not the tool
+            # call. See BUILDING_BLOCKS.md F-11.)
+            msg = {"role": "assistant", "content": json.dumps(CLOSURE)}
             finish = "stop"
         elif "fetch_prices" in names:
             # Tools turn: request the tool via the SDK's own text contract.

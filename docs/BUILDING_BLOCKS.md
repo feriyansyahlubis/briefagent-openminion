@@ -103,7 +103,61 @@ these directories on first run, and they must be git-ignored (we do:
 and runtime state in separate roots (or document the layout), so a repo
 doesn't look "dirty" after one run and state never risks being committed.
 
-### F-6. Known issues from other entrants we checked but did NOT reproduce
+### F-9. `model="provider:model"` override fails for Ollama model IDs with a second colon
+`Agent(model="ollama:qwen2.5:1.5b")` produced
+`PROVIDER_ERROR ... ollama request failed with HTTP 400: invalid model name`.
+The same model works when named in the provider config block
+(`agents.ollama-15b.json`). Likely the override is not split into
+provider/model the way the quickstart's `model="provider:model"` suggests,
+at least for IDs that themselves contain a colon. **Workaround:** set the
+model in the config file, not via the `model=` override.
+
+### F-10. Configured `temperature` is not applied on the Ollama Agent path
+`.openminion/agents.json` sets `providers.ollama.temperature: 0.2`, and the
+SDK's config layer does wire it into `GenerationDefaults` — but the
+llama.cpp sampler log shows `temp = 0.800` (Ollama's default) for the Agent
+turns. At 0.8 the 1.5B model rambles (first turn: 600+ tokens without
+stopping). **Workaround:** bake the temperature into the model itself —
+`ollama create briefagent-15b` from a Modelfile with
+`PARAMETER temperature 0.2` — after which the sampler log shows
+`temp = 0.200` and turns complete promptly. This is also why the repo ships
+`agents.ollama-15b.json` (model `briefagent-15b`) as the CPU-verified
+configuration; `agents.json` (`qwen2.5:3b`) remains the recommended model
+on a machine with enough memory/GPU.
+
+### F-11. [NEW, 7 Des 2026] Stub/scripted provider cannot complete a turn on 0.1.25 — closure judge + freshness verifier
+Reproduced 4× via `agents.stub.json` + `tests/stub_server.py` (previously
+claimed verified end-to-end — that claim does NOT reproduce on 0.1.25):
+the stub run now stops at finalization in one of two ways, depending on
+the run: (a) `[act] closure judgment unavailable; turn marked unverified
+and stopped` or (b) `I couldn't provide a grounded current finance answer
+because Missing exact-date evidence for an exact-date freshness answer.`
+What was learned by reading the installed SDK (0.1.25) and probing:
+- The closure-judge turn sends the CURRENT TASK JSON as its last user
+  message and offers only `submit_output`. It is a structured call for
+  `ClosureJudgment` (`satisfied` / `reason` / `next_action` /
+  `final_answer`). A plain-text reply is NOT tolerated (unlike the
+  classifier phases) — the whole turn is marked unverified. A
+  `submit_output` *tool call* answer was also tried and still failed;
+  plain JSON content as the reply gets the run past the judge.
+- `verify_freshness_answer` (`modules/brain/runtime/verification/policy.py`)
+  ignores the answer text (`del answer`) and looks for dated evidence
+  (`date` / `retrieved_at` / `observed_at` / …) inside the *action
+  result's outputs*. Tool results arrive as JSON strings, and the stub's
+  content-JSON final answer is not stored as structured output, so no
+  dated key is ever visible to the verifier — the stub can never pass,
+  however it answers. A real model returns the Brief via `submit_output`,
+  which the runtime validates and stores (including its `date` field);
+  whether that satisfies the verifier is exactly what the real Ollama
+  demo run will prove (see demo/RUN_LOG.md).
+**Feedback for the SDK:** the freshness verifier's evidence rule is
+invisible to builders — nothing in the docs says a scripted/test provider
+cannot complete a freshness-sensitive turn, and the failure message blames
+"live data" when the actual gap is a dated key in internal outputs.
+**Status:** stub kept as a pipeline probe (tool execution + parsing);
+no end-to-end stub test is shipped because it cannot pass — do not
+re-add `tests/test_stub_e2e.py` until F-11 is resolved or the stub can
+emit dated structured output the verifier accepts.
 - Issue #804 (`Agent.run()` with >12k-char messages returns a canned answer
   without calling the model) and #774 (handoff can't be bound by
   timeout/approval) are documented by other participants. Our prompts stay
@@ -112,12 +166,15 @@ doesn't look "dirty" after one run and state never risks being committed.
 
 ## Bug-fix PR status
 **F-7 is a real, minimal, reproducible SDK bug** (httpx `trust_env=True` +
-bracketed-IPv6 `NO_PROXY` → `InvalidURL` before any request). Fix PR to
-`github.com/OpenMinion/openminion` in preparation: sanitize the `no_proxy`
-entries (or build the client with `trust_env=False` + explicit proxies) in
-`ProviderHTTPClient._get_client()`. Status/URL: _to be filled in once the PR
-is opened (needs the `gh` auth already present on this machine; no new
-account)._
+bracketed-IPv6 `NO_PROXY` → `InvalidURL` before any request). Fix PR opened
+7 Des 2026: **https://github.com/openminion/openminion/pull/1018**
+(branch `fix/llm-bracketed-ipv6-no-proxy` in fork
+`feriyansyahlubis/openminion`, commit `11552258`, 2 files, 3 regression
+tests; 13/13 focused tests pass; regression control: 2 new tests fail on
+unfixed code, pass with the fix; `ruff format --check` clean on both
+changed files). Merge status: not yet confirmed at submission time — the
+PR page crawl did not show a merged/closed state; check live before
+submitting.
 No other finding above is a clear, minimal, reproducible code defect in
 `openminion==0.1.25` itself (F-1/F-3 are provider limits; F-4/F-5/F-8 are
 design feedback, not crashes). No fix PR was filed — filing a PR for a

@@ -100,7 +100,20 @@ The agent code is provider-independent; only `.openminion/agents.json` changes.
   minutes. The default per-run timeout is 1800 s for this reason; on a GPU
   box or a hosted provider the same run takes minutes. If you re-run the
   demo, keep the Ollama server's context at 8192 (`OLLAMA_CONTEXT_LENGTH=8192`)
-  so the prompt plus tool results fit.
+  so the prompt plus tool results fit. **Verified configuration on this
+  hardware:** a 1.5B model via `agents.ollama-15b.json`
+  (`briefagent-15b`, created from `qwen2.5:1.5b` with a Modelfile that pins
+  `PARAMETER temperature 0.2` — needed because the SDK does not pass the
+  configured temperature to Ollama on this path, see
+  `docs/BUILDING_BLOCKS.md` F-10). Create it with:
+  ```bash
+  printf 'FROM qwen2.5:1.5b\nPARAMETER temperature 0.2\nPARAMETER top_p 0.9\n' > /tmp/Modelfile-briefagent
+  ollama create briefagent-15b -f /tmp/Modelfile-briefagent
+  python -m briefagent.cli brief BTC --config agents.ollama-15b.json --auto-approve
+  ```
+  Note: `Agent(model="ollama:qwen2.5:1.5b")` is rejected with Ollama
+  `HTTP 400: invalid model name` — set the model in the config file instead
+  (see F-9).
 - **VM restarts wipe `/usr/local`.** The Ollama binary lives outside the
   home directory, so after a VM restart reinstall it (or keep the extracted
   binary under `~/.local`, which survives: `~/workspace/.local/ollama`).
@@ -109,7 +122,7 @@ The agent code is provider-independent; only `.openminion/agents.json` changes.
 ## Tests
 
 ```bash
-python -m pytest -q            # 13 offline unit tests + 1 echo smoke test
+python -m pytest -q            # 19 offline unit tests + 1 echo smoke test
 ```
 
 Live-network tool checks are the demo run itself: the brief is only valid if
