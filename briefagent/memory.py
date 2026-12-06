@@ -8,13 +8,18 @@ on the previous day's — that is the agent's cross-day memory.
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .models import Brief
 from .render import render_markdown
 
 DEFAULT_DIR = Path(__file__).resolve().parent.parent / "data" / "briefs"
+
+# The brief's audience is in WIB (Asia/Jakarta); the VM clock is UTC.
+# Date the brief in the audience's timezone, not the server's.
+BRIEF_TZ = ZoneInfo("Asia/Jakarta")
 
 
 def brief_filename(brief: Brief, symbols: str) -> str:
@@ -49,4 +54,4 @@ def latest_brief(directory: Path | str = DEFAULT_DIR) -> dict | None:
 
 
 def today_str() -> str:
-    return date.today().isoformat()
+    return datetime.now(BRIEF_TZ).date().isoformat()
