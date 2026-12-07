@@ -164,6 +164,47 @@ emit dated structured output the verifier accepts.
   far under 12k chars and we don't use handoffs, so neither was exercised.
   Listed for completeness; not claimed as our findings.
 
+### F-13. [NEW, 7 Des 2026] `forced_tools` is NOT enforcement on the Ollama path — the model never receives the tool schemas
+Chain (openminion 0.1.25, installed in `build/.venv`):
+- `briefagent/agent.py:82` sets `forced_tools=["fetch_prices"]` →
+  `api/agent.py:79,114,185-186` stores and forwards it as
+  `payload["forced_tools"]` → `loop/orchestration.py:482-496`:
+  forced_tools ONLY filters the offered tool specs down to the forced
+  set (+clarify) — it narrows the choice, it does NOT force a call.
+- `orchestration.py:667` sets an internal `tool_choice="auto"` — an
+  OpenAI-style field the Ollama adapter NEVER reads (zero occurrences
+  of "tool_choice" in `modules/llm/providers/ollama/adapter.py`).
+- The Ollama adapter's `complete()`: default
+  `tool_call_strategy="fallback"` (`base/config/providers.py`,
+  `OllamaProviderConfig`); `supports_native_tool_calling` is only True
+  for `"native"`/`"hybrid"` (`contracts.py:144-145`). So
+  `payload["tools"]` is NEVER sent (the condition in
+  `adapter.py:269-270` fails). The model never receives the tool JSON
+  schemas — only a text fallback nudge in the messages, which the SDK
+  tries to re-parse from `message.content`/`thinking`
+  (`resolve_tool_call_source_precedence`).
+- Ollama `/api/chat` has NO `tool_choice` parameter — there is no
+  API-level way to force a function call. So "forced_tools" on the
+  Ollama path is a filter + hint, not enforcement.
+- This explains runs #2–#4 (4/4, 0 tool calls, 0 `[approval]` lines):
+  the 1.5B model was never given the tool schemas at all. The two
+  failure modes (ramble-until-timeout; early stop + freshness refusal)
+  are downstream of this one root cause.
+**Fix (one line, to test):** `"tool_call_strategy": "native"` (or
+`"hybrid"`) in the provider block of the agent config — see
+`agents.ollama-15b-native.json` (a copy of `agents.ollama-15b.json`
+with that key added; the original config is kept untouched as the
+control). With `native`, `payload["tools"]` is sent and the model sees
+the real tool schemas. Still no guarantee (Ollama cannot force a call),
+but it is the biggest single lever. One test run (run #5) decides.
+**Alternatives:** `qwen2.5:3b` is on disk but run #1 OOM'd and only
+~1,4 GB RAM was free at the time — 3B only off-peak, 7B does not fit
+RAM. A hosted provider with an API key is the most reliable path for a
+demo that must finish (needs a human to provide the key). The SDK's
+`direct_tool` path (`loop/tools/direct_tool.py:244`) executes a named
+tool without a model decision — that would change what the demo proves
+(the model calling the tool), so it is not used for the demo run.
+
 ## Bug-fix PR status
 **F-7 is a real, minimal, reproducible SDK bug** (httpx `trust_env=True` +
 bracketed-IPv6 `NO_PROXY` → `InvalidURL` before any request). Fix PR opened
