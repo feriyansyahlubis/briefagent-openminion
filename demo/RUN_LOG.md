@@ -184,3 +184,50 @@ a tool call with the default `fallback` strategy) — the next run uses
 `agents.ollama-15b-native.json` (`tool_call_strategy: "native"`, see
 BUILDING_BLOCKS.md F-13). Important run logs live in `demo/logs/`, never
 in `/tmp` (the VM restart of 7 Des wiped `/tmp`, including the run #4 log).
+
+## Run #5 — BLOCKED on RAM (8 Des ~14:27–14:29 WIB, NOT attempted)
+
+- RAM at check: total 7997 MB; available **1441 MB** (14:27), then 2496 MB,
+  then 2266 MB within ~2 min — volatile, driven by buff/cache churn.
+  Swap 1023 MB total / ~600 MB free. Load average 2.44 → 3.60 → 2.53
+  (1-min), on a 1.5-CPU cell — NOT low. A sibling ffmpeg render was
+  burning 124% CPU at the same time, plus live Zoa ladder + agent-arena
+  agents. Gate in the task (available >2–3 GB AND load low) NOT met.
+- Decision: **do NOT force the run** — a 30–60 min CPU-bound inference
+  under this load risks thrash/OOM and could take down the live ladder
+  agent. Run #2 proved the 986 MB model loads without OOM, so the
+  blocker is contention, not the model itself.
+- Prepared so the run can start immediately when RAM is free:
+  - `run-5.sh` (repo root, syntax-checked): preflight gate (aborts if
+    available <2000 MB), starts `ollama serve` with
+    `OLLAMA_MODELS=build/.ollama-models`, waits for `/api/tags`, runs
+    `.venv/bin/python -m briefagent.cli brief BTC --config
+    agents.ollama-15b-native.json --auto-approve --timeout 3600`,
+    logs everything to `demo/logs/run-5.log` (never /tmp).
+  - `demo/logs/` created. Tests re-verified: **20 passed**.
+  - `data/briefs/` still empty — zero real briefs to date.
+- Suggested retry: off-peak **~02:00–05:00 WIB** (fewest sibling jobs),
+  or any moment `free -m` shows available ≥3000 MB sustained + load1
+  <1.0 for several minutes. Run: `bash run-5.sh` (it self-gates).
+
+## Run #5 — SECOND gate abort (8 Des ~18:24 WIB, NOT attempted)
+
+- `bash run-5.sh` executed 18:24 WIB (11:24 UTC), exit code **2** (gate
+  abort, by design — no Ollama started, no model loaded).
+- RAM at check: total 7997 MB; available **1252 MB** (free 218 MB, swap
+  416/1023 MB used); load average 1.85/1.92/1.99 on a 1.5-CPU cell.
+  Gate needs available ≥2000 MB. Full output in `demo/logs/run-5.log`.
+- Top RAM (18:23 WIB, read-only `ps`): hatch daemon 671 MB RSS
+  (runtime infra, untouchable), agent-arena tsx ~108 MB, Zoa ladder
+  tsx ~70 MB — all live user agents, MUST NOT be killed. No safe
+  memory to reclaim: buff/cache 1567 MB already counted in "available".
+- Pattern today: available 1441 MB (14:27) → 2496/2266 MB briefly
+  (~14:29) → 1104 MB (18:22) → 1252–1314 MB (18:23–18:24). The brief
+  >2000 MB window at ~14:29 was missed; RAM does NOT reliably loosen
+  while the ladder + arena agents run 24/7. "Wait for off-peak" is a
+  weak plan — the dependable paths are: (a) run 02:00–05:00 WIB and
+  hope the window holds for the full 30–60 min run, or (b) a hosted
+  free-tier model (Z.ai / OpenRouter free, as Emberfall does) with a
+  human-provided key — the most reliable route to a finished demo.
+- **Result unchanged: 0/5 runs produced a brief; `data/briefs/` still
+  empty.** The native-config hypothesis (F-13) is still UNTESTED.
